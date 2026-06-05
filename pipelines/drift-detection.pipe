@@ -3,6 +3,7 @@
     {
       "id": "webhook_1",
       "provider": "webhook",
+      "name": "Web Hook",
       "config": {
         "hideForm": true,
         "mode": "Source",
@@ -21,6 +22,7 @@
     {
       "id": "parse_1",
       "provider": "parse",
+      "name": "Parser",
       "config": {},
       "ui": {
         "position": {
@@ -40,6 +42,7 @@
     {
       "id": "question_1",
       "provider": "question",
+      "name": "Question",
       "config": {
         "type": "question"
       },
@@ -61,6 +64,7 @@
     {
       "id": "prompt_repo_1",
       "provider": "prompt",
+      "name": "Prompt",
       "config": {
         "instructions": [
           "You are a code analyst. Given context containing GitHub repo data and team beliefs, identify what technologies the repository ACTUALLY uses based only on the code evidence (package.json, README, commit messages). Return ONLY valid JSON — no markdown fences. Schema: {\"tech_facts\": [{\"topic\": string, \"value\": string, \"evidence\": string}]}"
@@ -85,6 +89,7 @@
     {
       "id": "llm_openai_repo_1",
       "provider": "llm_openai",
+      "name": "OpenAI",
       "config": {
         "profile": "openai-4o",
         "openai-4o": {
@@ -110,6 +115,7 @@
     {
       "id": "response_repo_1",
       "provider": "response_answers",
+      "name": "Return Answers",
       "config": {
         "laneName": "repo_analysis"
       },
@@ -131,6 +137,7 @@
     {
       "id": "prompt_beliefs_1",
       "provider": "prompt",
+      "name": "Prompt",
       "config": {
         "instructions": [
           "You are a team belief analyst. Given context containing team decisions and beliefs, summarise what the team currently believes about the project's tech stack. Return ONLY valid JSON — no markdown fences. Schema: {\"belief_facts\": [{\"topic\": string, \"value\": string, \"source\": string}]}"
@@ -155,6 +162,7 @@
     {
       "id": "llm_openai_beliefs_1",
       "provider": "llm_openai",
+      "name": "OpenAI",
       "config": {
         "profile": "openai-4o",
         "openai-4o": {
@@ -180,6 +188,7 @@
     {
       "id": "response_beliefs_1",
       "provider": "response_answers",
+      "name": "Return Answers",
       "config": {
         "laneName": "belief_analysis"
       },
@@ -201,6 +210,7 @@
     {
       "id": "prompt_summary_1",
       "provider": "prompt",
+      "name": "Prompt",
       "config": {
         "instructions": [
           "You are a drift analyst. Given context about what a team believes vs what the code actually shows, identify conflicts and aligned areas. Return ONLY valid JSON — no markdown fences. Schema: {\"conflicts\": [{\"topic\": string, \"team_belief\": string, \"code_evidence\": string, \"confidence\": number}], \"aligned\": [{\"topic\": string, \"team_belief\": string, \"code_evidence\": string, \"confidence\": number}], \"summary\": string}"
@@ -225,6 +235,7 @@
     {
       "id": "llm_openai_summary_1",
       "provider": "llm_openai",
+      "name": "OpenAI",
       "config": {
         "profile": "openai-4o",
         "openai-4o": {
@@ -250,6 +261,7 @@
     {
       "id": "response_summary_1",
       "provider": "response_answers",
+      "name": "Return Answers",
       "config": {
         "laneName": "drift_summary"
       },
@@ -277,5 +289,5 @@
     10,
     10
   ],
-  "docRevision": 6
+  "docRevision": 8
 }
