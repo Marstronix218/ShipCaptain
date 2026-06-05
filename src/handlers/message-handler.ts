@@ -65,14 +65,16 @@ async function applyDecision(
   value: string,
   confidence: number,
 ): Promise<void> {
-  // Prior active decisions on the SAME topic (case-insensitive), captured
-  // before inserting. These drive both the supersede edge and the alert.
-  const priorActive = (await getDecisions(ctx.channelId)).filter(
-    (d) => sameTopic(d.topic, topic) && d.status === 'active',
+  // Prior *current* decisions on the SAME topic (case-insensitive): anything not
+  // already superseded — i.e. active, conflict, or done. A conflict/done node is
+  // still the current belief, so a new decision must supersede it (and link to it
+  // in the tree), not spawn a disconnected node.
+  const priorCurrent = (await getDecisions(ctx.channelId)).filter(
+    (d) => sameTopic(d.topic, topic) && d.status !== 'superseded',
   );
 
-  // Restatement of an already-active value → acknowledge, don't duplicate.
-  if (priorActive.some((d) => sameValue(d.value, value))) {
+  // Restatement of an already-current value → acknowledge, don't duplicate.
+  if (priorCurrent.some((d) => sameValue(d.value, value))) {
     await ctx.reply(`✓ Already tracking *${topic}* = ${value} — no change.`);
     return;
   }
@@ -89,13 +91,13 @@ async function applyDecision(
 
   await ingestBelief(ctx.channelId, topic, value);
 
-  // Any prior active decision on this topic is superseded by the new one,
+  // Any prior current decision on this topic is superseded by the new one,
   // which links the old node to the new in the decision tree.
-  if (priorActive.length > 0) {
-    for (const prior of priorActive) {
+  if (priorCurrent.length > 0) {
+    for (const prior of priorCurrent) {
       await markDecisionSuperseded(prior.id, newDecision.id);
     }
-    const previous = priorActive.map((d) => d.value).join(', ');
+    const previous = priorCurrent.map((d) => d.value).join(', ');
     await ctx.replyInThread(
       `⚠️ This contradicts an earlier decision — *${topic}* was previously *${previous}*. Updated to *${value}*.`,
       ctx.ts,

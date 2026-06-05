@@ -136,6 +136,24 @@ describe('handleMessage', () => {
     expect(thread!.text).toContain('Supabase');
   });
 
+  it('supersedes a prior decision even when it is in conflict status', async () => {
+    mockExtract.mockResolvedValue([
+      { type: 'decision', topic: 'Database', value: 'Butterbase', confidence: 0.93 },
+    ]);
+    // Firebase was flagged as conflict by a prior /drift run — still current.
+    mockGetDecisions.mockResolvedValue([
+      { id: 'd1', topic: 'Database', value: 'Firebase', status: 'conflict' } as any,
+    ]);
+    mockInsert.mockResolvedValue({ id: 'd2' } as any);
+
+    await handleMessage(makeCtx('use butterbase as the database now'));
+
+    expect(mockSuperseded).toHaveBeenCalledWith('d1', 'd2');
+    const thread = replies.find((r) => r.kind === 'thread');
+    expect(thread!.text).toContain('Firebase');
+    expect(thread!.text).toContain('Butterbase');
+  });
+
   it('does not duplicate a node when the same value is restated', async () => {
     mockExtract.mockResolvedValue([
       { type: 'decision', topic: 'Backend', value: 'Supabase', confidence: 0.9 },
