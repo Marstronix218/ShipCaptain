@@ -1,4 +1,4 @@
-import { extractDecision } from '../pipelines/decision-extraction.js';
+import { extractDecisions } from '../pipelines/decision-extraction.js';
 import {
   insertDecision,
   getDecisions,
@@ -29,64 +29,79 @@ const CONFIDENCE_THRESHOLD = 0.7;
  * alert when a new decision conflicts with a remembered belief.
  */
 export async function handleMessage(ctx: MessageContext): Promise<void> {
-  const result = await extractDecision(ctx.text);
+  const results = await extractDecisions(ctx.text);
   console.log(
-    `[msg] "${ctx.text}" → type=${result.type} topic=${result.topic ?? '-'} value=${result.value ?? '-'} conf=${result.confidence}`,
+    `[msg] "${ctx.text}" → ${
+      results.length
+        ? results.map((r) => `${r.type} ${r.topic}=${r.value ?? '-'} (${r.confidence})`).join('; ')
+        : 'none'
+    }`,
   );
 
-  // Noise filter: ignore low-confidence classifications and non-events.
-  if (result.confidence < CONFIDENCE_THRESHOLD || result.type === 'none') {
+  // A single message can carry several decisions (e.g. one tool chosen as both
+  // backend and database). Process each in turn.
+  for (const result of results) {
+    if (result.confidence < CONFIDENCE_THRESHOLD) continue;
+
+    if (result.type === 'completion' && result.topic) {
+      await markDecisionDone(ctx.channelId, result.topic);
+      await ctx.reply(`✅ Marked *${result.topic}* as done.`);
+      continue;
+    }
+
+    if (result.type === 'decision' && result.topic && result.value) {
+      await applyDecision(ctx, result.topic, result.value, result.confidence);
+    }
+  }
+}
+
+/**
+ * Record one decision: supersede any prior active decision on the same topic
+ * (linking them in the tree), or acknowledge a restatement, or log a fresh one.
+ */
+async function applyDecision(
+  ctx: MessageContext,
+  topic: string,
+  value: string,
+  confidence: number,
+): Promise<void> {
+  // Prior active decisions on the SAME topic (case-insensitive), captured
+  // before inserting. These drive both the supersede edge and the alert.
+  const priorActive = (await getDecisions(ctx.channelId)).filter(
+    (d) => sameTopic(d.topic, topic) && d.status === 'active',
+  );
+
+  // Restatement of an already-active value → acknowledge, don't duplicate.
+  if (priorActive.some((d) => sameValue(d.value, value))) {
+    await ctx.reply(`✓ Already tracking *${topic}* = ${value} — no change.`);
     return;
   }
 
-  if (result.type === 'completion' && result.topic) {
-    await markDecisionDone(ctx.channelId, result.topic);
-    await ctx.reply(`✅ Marked *${result.topic}* as done.`);
-    return;
-  }
+  const newDecision = await insertDecision({
+    channel_id: ctx.channelId,
+    topic,
+    value,
+    status: 'active',
+    confidence,
+    source_user: ctx.userId,
+    source_ts: ctx.ts,
+  });
 
-  if (result.type === 'decision' && result.topic && result.value) {
-    const topic = result.topic;
-    const value = result.value;
+  await ingestBelief(ctx.channelId, topic, value);
 
-    // Prior active decisions on the SAME topic (case-insensitive), captured
-    // before inserting. These drive both the supersede edge and the alert.
-    const priorActive = (await getDecisions(ctx.channelId)).filter(
-      (d) => sameTopic(d.topic, topic) && d.status === 'active',
+  // Any prior active decision on this topic is superseded by the new one,
+  // which links the old node to the new in the decision tree.
+  if (priorActive.length > 0) {
+    for (const prior of priorActive) {
+      await markDecisionSuperseded(prior.id, newDecision.id);
+    }
+    const previous = priorActive.map((d) => d.value).join(', ');
+    await ctx.replyInThread(
+      `⚠️ This contradicts an earlier decision — *${topic}* was previously *${previous}*. Updated to *${value}*.`,
+      ctx.ts,
     );
-
-    // Restatement of an already-active value → acknowledge, don't duplicate.
-    if (priorActive.some((d) => sameValue(d.value, value))) {
-      await ctx.reply(`✓ Already tracking *${topic}* = ${value} — no change.`);
-      return;
-    }
-
-    const newDecision = await insertDecision({
-      channel_id: ctx.channelId,
-      topic,
-      value,
-      status: 'active',
-      confidence: result.confidence,
-      source_user: ctx.userId,
-      source_ts: ctx.ts,
-    });
-
-    await ingestBelief(ctx.channelId, topic, value);
-
-    // Any prior active decision on this topic is superseded by the new one,
-    // which links the old node to the new in the decision tree.
-    if (priorActive.length > 0) {
-      for (const prior of priorActive) {
-        await markDecisionSuperseded(prior.id, newDecision.id);
-      }
-      const previous = priorActive.map((d) => d.value).join(', ');
-      await ctx.replyInThread(
-        `⚠️ This contradicts an earlier decision — *${topic}* was previously *${previous}*. Updated to *${value}*.`,
-        ctx.ts,
-      );
-    } else {
-      await ctx.reply(`Got it — logged: *${topic}* = ${value}`);
-    }
+  } else {
+    await ctx.reply(`Got it — logged: *${topic}* = ${value}`);
   }
 }
 

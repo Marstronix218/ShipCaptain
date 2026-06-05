@@ -27,14 +27,15 @@ const NONE_RESULT: ExtractionResult = { type: 'none', topic: null, value: null, 
  * the live local engine).
  */
 const SYSTEM_PROMPT =
-  'You are a project decision extractor. Classify the Slack message below and respond with ONLY a single minified JSON object — no markdown, no code fences, no commentary. ' +
-  'Schema: {"type":"decision"|"completion"|"none","topic":string|null,"value":string|null,"confidence":number}. ' +
+  'You are a project decision extractor. Read the Slack message below and respond with ONLY a single minified JSON object — no markdown, no code fences, no commentary. ' +
+  'Schema: {"items":[{"type":"decision"|"completion","topic":string,"value":string|null,"confidence":number}]}. ' +
   'A "decision" is a commitment to a specific technology, framework, service, or approach (e.g. "We are using Butterbase", "Switching to Clerk for auth"). ' +
-  'A "completion" marks a task done (e.g. "auth is done", "shipped the API layer", "merged the PR"). Everything else is "none". ' +
-  'TOPIC RULES: choose exactly ONE short canonical category in Title Case — strongly prefer one of: Backend, Database, Frontend, Auth, API, Hosting, Deployment, Styling, Testing, CI/CD, Language, Framework, ORM, Messaging, Payments, Analytics, Caching, Search. ' +
-  'If one tool spans several categories (e.g. a backend that is also the database), pick the single most central category (usually "Backend"). Never combine categories with "and"; never put the value inside the topic. ' +
+  'A "completion" marks a task done (e.g. "auth is done", "shipped the API layer", "merged the PR") — set value to null. ' +
+  'If the message is neither (chatter, questions, jokes), return {"items":[]}. ' +
+  'MULTIPLE ITEMS: emit ONE item per (topic, value) pair. If one tool covers several categories, emit a SEPARATE item for each — e.g. "Butterbase as the backend and database" → two items: {Backend, Butterbase} and {Database, Butterbase}. ' +
+  'TOPIC RULES: each topic is one short canonical category in Title Case — strongly prefer one of: Backend, Database, Frontend, Auth, API, Hosting, Deployment, Styling, Testing, CI/CD, Language, Framework, ORM, Messaging, Payments, Analytics, Caching, Search. Never combine categories with "and"; never put the value inside the topic. ' +
   'VALUE RULES: the product/technology name ONLY, in its canonical form (e.g. "Supabase", "GraphQL", "Clerk") — no verbs, articles, or extra words ("use", "the", "for our backend"). ' +
-  'confidence is 0.0-1.0. For "none", set topic and value to null.';
+  'confidence is 0.0-1.0.';
 
 let _client: RocketRideClient | null = null;
 let _token: string | null = null;
@@ -75,12 +76,14 @@ export async function initDecisionPipeline(): Promise<void> {
 }
 
 /**
- * Classify a single Slack message into a structured ExtractionResult.
+ * Classify a single Slack message into zero or more structured decisions/completions.
  * Must be called after {@link initDecisionPipeline}.
  *
- * On malformed/missing LLM output, returns a safe `none` result rather than throwing.
+ * A single message can yield multiple results (e.g. one tool chosen as both the
+ * backend and the database produces two items). On malformed/missing LLM output,
+ * returns an empty array rather than throwing.
  */
-export async function extractDecision(message: string): Promise<ExtractionResult> {
+export async function extractDecisions(message: string): Promise<ExtractionResult[]> {
   if (!_client || !_token) {
     throw new Error('Decision pipeline not initialized — call initDecisionPipeline() first.');
   }
@@ -89,17 +92,17 @@ export async function extractDecision(message: string): Promise<ExtractionResult
   const result = await sendWithRetry(payload);
   const raw = extractJsonObject(result?.answers?.[0] ?? '');
   if (!raw) {
-    return { ...NONE_RESULT };
+    return [];
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ...NONE_RESULT };
+    return [];
   }
 
-  return coerce(parsed);
+  return coerceMany(parsed);
 }
 
 /**
@@ -142,7 +145,20 @@ function extractJsonObject(answer: string): string {
   return answer.slice(start, end + 1);
 }
 
-/** Defensively coerce arbitrary parsed JSON into a well-formed ExtractionResult. */
+/**
+ * Coerce parsed JSON of shape `{ items: [...] }` into well-formed results,
+ * dropping any item that isn't a usable decision/completion.
+ */
+function coerceMany(parsed: unknown): ExtractionResult[] {
+  if (typeof parsed !== 'object' || parsed === null) return [];
+  const items = (parsed as Record<string, unknown>).items;
+  if (!Array.isArray(items)) return [];
+  return items
+    .map(coerce)
+    .filter((r) => r.type !== 'none' && r.topic !== null);
+}
+
+/** Defensively coerce a single parsed item into a well-formed ExtractionResult. */
 function coerce(parsed: unknown): ExtractionResult {
   if (typeof parsed !== 'object' || parsed === null) {
     return { ...NONE_RESULT };

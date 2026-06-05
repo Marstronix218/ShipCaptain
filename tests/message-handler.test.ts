@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // --- Mocks (hoisted to top by vitest) ---------------------------------------
 vi.mock('../src/pipelines/decision-extraction.js', () => ({
-  extractDecision: vi.fn(),
+  extractDecisions: vi.fn(),
 }));
 vi.mock('../src/db/butterbase.js', () => ({
   insertDecision: vi.fn(),
@@ -12,26 +12,24 @@ vi.mock('../src/db/butterbase.js', () => ({
 }));
 vi.mock('../src/memory/xtrace.js', () => ({
   ingestBelief: vi.fn(),
-  findContradiction: vi.fn(),
 }));
 
 import { handleMessage, type MessageContext } from '../src/handlers/message-handler.js';
-import { extractDecision } from '../src/pipelines/decision-extraction.js';
+import { extractDecisions } from '../src/pipelines/decision-extraction.js';
 import {
   insertDecision,
   getDecisions,
   markDecisionSuperseded,
   markDecisionDone,
 } from '../src/db/butterbase.js';
-import { ingestBelief, findContradiction } from '../src/memory/xtrace.js';
+import { ingestBelief } from '../src/memory/xtrace.js';
 
-const mockExtract = vi.mocked(extractDecision);
+const mockExtract = vi.mocked(extractDecisions);
 const mockInsert = vi.mocked(insertDecision);
 const mockGetDecisions = vi.mocked(getDecisions);
 const mockSuperseded = vi.mocked(markDecisionSuperseded);
 const mockDone = vi.mocked(markDecisionDone);
 const mockIngest = vi.mocked(ingestBelief);
-const mockFindContradiction = vi.mocked(findContradiction);
 
 // --- Reusable context -------------------------------------------------------
 const replies: Array<{ kind: 'reply' | 'thread'; text: string; threadTs?: string }> = [];
@@ -60,18 +58,13 @@ beforeEach(() => {
   mockSuperseded.mockResolvedValue(undefined);
   mockDone.mockResolvedValue(undefined);
   mockIngest.mockResolvedValue(undefined);
-  mockFindContradiction.mockResolvedValue(null);
 });
 
 describe('handleMessage', () => {
   it('logs a decision with no contradiction', async () => {
-    mockExtract.mockResolvedValue({
-      type: 'decision',
-      topic: 'Backend',
-      value: 'Butterbase',
-      confidence: 0.9,
-    });
-    mockFindContradiction.mockResolvedValue(null);
+    mockExtract.mockResolvedValue([
+      { type: 'decision', topic: 'Backend', value: 'Butterbase', confidence: 0.9 },
+    ]);
     mockGetDecisions.mockResolvedValue([]);
 
     await handleMessage(makeCtx('we are going with butterbase'));
@@ -87,13 +80,27 @@ describe('handleMessage', () => {
     expect(replies.some((r) => r.kind === 'thread')).toBe(false);
   });
 
+  it('records multiple decisions from a single message', async () => {
+    mockExtract.mockResolvedValue([
+      { type: 'decision', topic: 'Backend', value: 'Supabase', confidence: 0.93 },
+      { type: 'decision', topic: 'Database', value: 'Supabase', confidence: 0.93 },
+    ]);
+    mockGetDecisions.mockResolvedValue([]);
+
+    await handleMessage(makeCtx('we use supabase as the backend and database'));
+
+    expect(mockInsert).toHaveBeenCalledTimes(2);
+    expect(mockIngest).toHaveBeenCalledWith('C999', 'Backend', 'Supabase');
+    expect(mockIngest).toHaveBeenCalledWith('C999', 'Database', 'Supabase');
+    const texts = replies.map((r) => r.text).join(' | ');
+    expect(texts).toContain('Backend');
+    expect(texts).toContain('Database');
+  });
+
   it('flags a decision that contradicts a remembered belief', async () => {
-    mockExtract.mockResolvedValue({
-      type: 'decision',
-      topic: 'Backend',
-      value: 'PlanetScale',
-      confidence: 0.95,
-    });
+    mockExtract.mockResolvedValue([
+      { type: 'decision', topic: 'Backend', value: 'PlanetScale', confidence: 0.95 },
+    ]);
     mockGetDecisions.mockResolvedValue([
       { id: 'd1', topic: 'Backend', value: 'Butterbase', status: 'active' } as any,
     ]);
@@ -112,12 +119,9 @@ describe('handleMessage', () => {
   });
 
   it('supersedes a same-topic decision regardless of topic casing', async () => {
-    mockExtract.mockResolvedValue({
-      type: 'decision',
-      topic: 'Backend',
-      value: 'Supabase',
-      confidence: 0.92,
-    });
+    mockExtract.mockResolvedValue([
+      { type: 'decision', topic: 'Backend', value: 'Supabase', confidence: 0.92 },
+    ]);
     // Prior decision stored with different casing — must still match.
     mockGetDecisions.mockResolvedValue([
       { id: 'd1', topic: 'backend', value: 'Butterbase', status: 'active' } as any,
@@ -133,12 +137,9 @@ describe('handleMessage', () => {
   });
 
   it('does not duplicate a node when the same value is restated', async () => {
-    mockExtract.mockResolvedValue({
-      type: 'decision',
-      topic: 'Backend',
-      value: 'Supabase',
-      confidence: 0.9,
-    });
+    mockExtract.mockResolvedValue([
+      { type: 'decision', topic: 'Backend', value: 'Supabase', confidence: 0.9 },
+    ]);
     mockGetDecisions.mockResolvedValue([
       { id: 'd1', topic: 'Backend', value: 'Supabase', status: 'active' } as any,
     ]);
@@ -153,12 +154,9 @@ describe('handleMessage', () => {
   });
 
   it('marks a topic done on a completion', async () => {
-    mockExtract.mockResolvedValue({
-      type: 'completion',
-      topic: 'Auth',
-      value: null,
-      confidence: 0.9,
-    });
+    mockExtract.mockResolvedValue([
+      { type: 'completion', topic: 'Auth', value: null, confidence: 0.9 },
+    ]);
 
     await handleMessage(makeCtx('auth is shipped'));
 
@@ -171,13 +169,8 @@ describe('handleMessage', () => {
     expect(reply!.text.toLowerCase()).toContain('done');
   });
 
-  it('ignores low-confidence "none" noise', async () => {
-    mockExtract.mockResolvedValue({
-      type: 'none',
-      topic: null,
-      value: null,
-      confidence: 0.3,
-    });
+  it('ignores noise (no items)', async () => {
+    mockExtract.mockResolvedValue([]);
 
     await handleMessage(makeCtx('lol nice'));
 
@@ -188,12 +181,9 @@ describe('handleMessage', () => {
   });
 
   it('ignores a low-confidence decision', async () => {
-    mockExtract.mockResolvedValue({
-      type: 'decision',
-      topic: 'Backend',
-      value: 'Butterbase',
-      confidence: 0.5,
-    });
+    mockExtract.mockResolvedValue([
+      { type: 'decision', topic: 'Backend', value: 'Butterbase', confidence: 0.5 },
+    ]);
 
     await handleMessage(makeCtx('maybe butterbase idk'));
 
