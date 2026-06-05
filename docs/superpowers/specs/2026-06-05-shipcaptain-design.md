@@ -58,21 +58,23 @@ Two `.pipe` pipeline files define the multi-agent workflows:
 
 **`pipelines/decision-extraction.pipe`**
 ```
-webhook → llm (extract decision or completion signal) → response_answers
+webhook → llm_openai (extract decision or completion signal) → response_answers
 ```
 - Source: `webhook`
-- LLM prompt: classify the message as (a) a decision, (b) a completion signal, or (c) neither. If a decision: extract topic + value. If completion: extract what was completed.
-- Output: JSON `{ type: "decision"|"completion"|"none", topic, value }`
+- LLM provider: `llm_openai` (primary). `llm_anthropic` available as a swap-in if needed.
+- LLM prompt: classify the message as (a) a decision, (b) a completion signal, or (c) neither. If a decision: extract topic + value + confidence. If completion: extract what was completed + confidence.
+- Output: JSON `{ type: "decision"|"completion"|"none", topic, value, confidence }`
 
 **`pipelines/drift-detection.pipe`**
 ```
 webhook
-  ├→ agent_a: "what tech does the repo actually use?"  (analyses GitHub data)
-  ├→ agent_b: "what does the team believe?"            (analyses XTrace facts)
-  └→ agent_c: "summarise conflicts and aligned areas"  (synthesis)
+  ├→ agent_a (llm_openai): "what tech does the repo actually use?"  (analyses GitHub data)
+  ├→ agent_b (llm_openai): "what does the team believe?"            (analyses XTrace facts)
+  └→ agent_c (llm_openai): "summarise conflicts and aligned areas"  (synthesis)
 → response_answers (merged, Pattern 8 fan-out)
 ```
 - Source: `webhook`
+- LLM provider: `llm_openai` (primary) across all three agents. Swap to `llm_anthropic` by changing provider field in the `.pipe` file.
 - Payload sent by TypeScript: `{ github: { readme, packageJson, recentCommits }, beliefs: XTraceFact[] }`
 - If no repo connected: `github` field is omitted; agent_a analyses only the belief history for internal contradictions
 - Output: structured JSON `{ conflicts: [...], aligned: [...], summary: string }`
@@ -227,7 +229,9 @@ Summary: 1 conflict, 1 aligned area. Auth needs attention.
 ROCKETRIDE_URI=https://api.rocketride.ai
 ROCKETRIDE_APIKEY=
 
-# LLM (used inside pipelines)
+# LLM (used inside pipelines — OpenAI is primary)
+ROCKETRIDE_OPENAI_KEY=
+# Optional: Anthropic fallback
 ROCKETRIDE_ANTHROPIC_KEY=
 
 # Slack (via Photon/Spectrum)
