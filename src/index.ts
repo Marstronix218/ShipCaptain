@@ -34,11 +34,30 @@ function contentToText(content: Content): string {
   return '';
 }
 
+/**
+ * Boot both RocketRide pipelines, retrying transient engine connection drops
+ * ("Connection closed unexpectedly") that can occur right after a prior process
+ * released its socket. Throws only after all attempts fail.
+ */
+async function bootPipelinesWithRetry(attempts = 5): Promise<void> {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      await Promise.all([initDecisionPipeline(), initDriftPipeline()]);
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (attempt === attempts) throw err;
+      console.warn(`  pipeline boot attempt ${attempt}/${attempts} failed (${msg}); retrying in 2s...`);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+}
+
 async function main(): Promise<void> {
   // 1. Boot both RocketRide pipelines before accepting any traffic. These
   //    throw if ROCKETRIDE_APIKEY (or other server creds) are missing.
   console.log('Booting RocketRide pipelines...');
-  await Promise.all([initDecisionPipeline(), initDriftPipeline()]);
+  await bootPipelinesWithRetry();
   console.log('RocketRide pipelines ready.');
 
   // 2. Start the Spectrum app with our custom Slack provider. `Spectrum()`
