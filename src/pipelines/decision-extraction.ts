@@ -42,6 +42,15 @@ let _token: string | null = null;
  * already-running pipeline instance via `useExisting`.
  */
 export async function initDecisionPipeline(): Promise<void> {
+  // Drop any existing (possibly stale) client before reconnecting.
+  if (_client) {
+    try {
+      await _client.disconnect();
+    } catch {
+      /* ignore — we're replacing it anyway */
+    }
+  }
+
   // Empty key → undefined so local-engine mode (no cloud API key) connects cleanly.
   _client = new RocketRideClient({
     auth: process.env.ROCKETRIDE_APIKEY || undefined,
@@ -74,7 +83,7 @@ export async function extractDecision(message: string): Promise<ExtractionResult
   }
 
   const payload = `${SYSTEM_PROMPT}\n\nMessage: ${message}`;
-  const result = await _client.send(_token, payload, { name: 'message.txt' }, 'text/plain');
+  const result = await sendWithRetry(payload);
   const raw = extractJsonObject(result?.answers?.[0] ?? '');
   if (!raw) {
     return { ...NONE_RESULT };
@@ -88,6 +97,21 @@ export async function extractDecision(message: string): Promise<ExtractionResult
   }
 
   return coerce(parsed);
+}
+
+/**
+ * Send to the engine, re-establishing the connection + pipeline once if the
+ * long-lived socket or pipeline task has dropped (e.g. "Server is not connected"
+ * or "Failed to open a data pipe" after an idle period).
+ */
+async function sendWithRetry(payload: string): Promise<Awaited<ReturnType<RocketRideClient['send']>>> {
+  if (!_client || !_token) await initDecisionPipeline();
+  try {
+    return await _client!.send(_token!, payload, { name: 'message.txt' }, 'text/plain');
+  } catch {
+    await initDecisionPipeline();
+    return await _client!.send(_token!, payload, { name: 'message.txt' }, 'text/plain');
+  }
 }
 
 /**

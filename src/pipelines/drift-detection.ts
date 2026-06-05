@@ -43,6 +43,15 @@ let _token: string | null = null;
  * already-running pipeline instance via `useExisting`.
  */
 export async function initDriftPipeline(): Promise<void> {
+  // Drop any existing (possibly stale) client before reconnecting.
+  if (_client) {
+    try {
+      await _client.disconnect();
+    } catch {
+      /* ignore — we're replacing it anyway */
+    }
+  }
+
   // Empty key → undefined so local-engine mode (no cloud API key) connects cleanly.
   _client = new RocketRideClient({
     auth: process.env.ROCKETRIDE_APIKEY || undefined,
@@ -80,7 +89,7 @@ export async function runDriftDetection(ctx: DriftContext): Promise<DriftReportJ
   const context = JSON.stringify({ github: ctx.github ?? null, beliefs: ctx.beliefs });
   const payload = `${DRIFT_SYSTEM_PROMPT}\n\nContext:\n${context}`;
 
-  const result = await _client.send(_token, payload, { name: 'context.txt' }, 'text/plain');
+  const result = await sendWithRetry(payload);
 
   // The pipeline fans out to three parallel LLM agents; we consume the drift_summary lane.
   const summaryRaw = extractJsonObject(result?.drift_summary?.[0] ?? '');
@@ -96,6 +105,21 @@ export async function runDriftDetection(ctx: DriftContext): Promise<DriftReportJ
   }
 
   return coerce(parsed);
+}
+
+/**
+ * Send to the engine, re-establishing the connection + pipeline once if the
+ * long-lived socket or pipeline task has dropped (e.g. "Server is not connected"
+ * or "Failed to open a data pipe" after an idle period).
+ */
+async function sendWithRetry(payload: string): Promise<Awaited<ReturnType<RocketRideClient['send']>>> {
+  if (!_client || !_token) await initDriftPipeline();
+  try {
+    return await _client!.send(_token!, payload, { name: 'context.txt' }, 'text/plain');
+  } catch {
+    await initDriftPipeline();
+    return await _client!.send(_token!, payload, { name: 'context.txt' }, 'text/plain');
+  }
 }
 
 /**
