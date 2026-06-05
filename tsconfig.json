@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "check.ts", "tests"]
+  "include": ["src", "check.ts", "tests", "scripts"]
 }

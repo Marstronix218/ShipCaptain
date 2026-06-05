@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>⚓ ShipCaptain Dashboard</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@dagrejs/dagre@1.1.4/dist/dagre.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --panel-2: #1c2128;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --blue: #60a5fa;
+      --green: #34d399;
+      --pink: #f472b6;
+      --amber: #fbbf24;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--blue); }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      padding: 18px 28px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #161b22, #0d1117);
+    }
+    header h1 {
+      font-size: 20px;
+      margin: 0;
+      letter-spacing: 0.5px;
+    }
+    header .channel {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    header .channel b { color: var(--text); }
+    header .status-dot {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 6px var(--green);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .wrap { padding: 24px 28px; max-width: 1500px; margin: 0 auto; }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+    }
+    .card .label {
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 8px;
+    }
+    .card .value { font-size: 30px; font-weight: 700; }
+    .card .value.sm { font-size: 22px; }
+    .badge { padding: 2px 10px; border-radius: 999px; font-size: 18px; font-weight: 700; }
+    .badge.low  { color: var(--green); background: rgba(52,211,153,0.12); }
+    .badge.med  { color: var(--amber); background: rgba(251,191,36,0.12); }
+    .badge.high { color: var(--red);   background: rgba(248,113,113,0.12); }
+
+    .panels {
+      display: grid;
+      grid-template-columns: 1.7fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1000px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .panels { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .panel h2 {
+      font-size: 14px;
+      margin: 0;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-2);
+      letter-spacing: 0.4px;
+    }
+    .panel .body { padding: 16px 18px; }
+
+    #tree-svg { width: 100%; height: 560px; display: block; cursor: grab; }
+    #tree-svg:active { cursor: grabbing; }
+
+    .empty {
+      color: var(--muted);
+      text-align: center;
+      padding: 48px 20px;
+      font-style: italic;
+    }
+
+    /* drift cards */
+    .drift-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      background: var(--panel-2);
+    }
+    .drift-card.conflict { border-left: 3px solid var(--pink); }
+    .drift-card.aligned  { border-left: 3px solid var(--green); }
+    .drift-card .topic { font-weight: 700; margin-bottom: 6px; }
+    .drift-card .row { font-size: 12.5px; margin: 3px 0; color: var(--muted); }
+    .drift-card .row b { color: var(--text); font-weight: 600; }
+    .drift-section-title {
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px;
+      color: var(--muted); margin: 4px 0 10px;
+    }
+    .drift-summary {
+      margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border);
+      font-style: italic; color: var(--text); line-height: 1.5;
+    }
+    .errbar {
+      background: rgba(248,113,113,0.12);
+      color: var(--red);
+      border: 1px solid rgba(248,113,113,0.3);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 18px;
+      font-size: 12.5px;
+    }
+    .legend { display: flex; gap: 16px; flex-wrap: wrap; padding: 10px 18px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--muted); }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⚓ ShipCaptain</h1>
+    <div class="channel">channel: <b id="channel-label">—</b></div>
+    <div class="status-dot"><span class="dot"></span> live · auto-refresh 15s</div>
+  </header>
+
+  <div class="wrap">
+    <div id="errbar"></div>
+
+    <div class="stats">
+      <div class="card"><div class="label">Decisions</div><div class="value" id="stat-total">—</div></div>
+      <div class="card"><div class="label">Contradictions</div><div class="value" id="stat-conflict">—</div></div>
+      <div class="card"><div class="label">Done</div><div class="value" id="stat-done">—</div></div>
+      <div class="card"><div class="label">Drift Score</div><div class="value sm" id="stat-drift">—</div></div>
+    </div>
+
+    <div class="panels">
+      <div class="panel">
+        <h2>📋 Decision Tree</h2>
+        <div id="tree-container">
+          <svg id="tree-svg"></svg>
+        </div>
+        <div class="legend">
+          <span><span class="swatch" style="background:#60a5fa"></span>active</span>
+          <span><span class="swatch" style="background:#34d399"></span>done ✓</span>
+          <span><span class="swatch" style="background:#f472b6"></span>conflict ⚠</span>
+          <span><span class="swatch" style="background:#374151"></span>superseded</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>🔍 Latest Drift Report</h2>
+        <div class="body" id="drift-body">
+          <div class="empty">Loading…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = 'https://api.butterbase.ai/v1/app_pvxk4cc44t4i';
+
+    // ---- channel id resolution -------------------------------------------
+    function getChannelId() {
+      const params = new URLSearchParams(window.location.search);
+      const fromQuery = params.get('channel');
+      if (fromQuery) return fromQuery;
+      const segs = window.location.pathname.split('/').filter(Boolean);
+      if (segs.length) return decodeURIComponent(segs[segs.length - 1]);
+      return 'demo-eng-general';
+    }
+
+    const CHANNEL_ID = getChannelId();
+    document.getElementById('channel-label').textContent = CHANNEL_ID;
+
+    const STATUS_COLORS = {
+      active: '#60a5fa',
+      done: '#34d399',
+      superseded: '#374151',
+      conflict: '#f472b6',
+    };
+
+    function truncate(v, n) {
+      v = String(v ?? '');
+      return v.length > n ? v.slice(0, n - 1) + '…' : v;
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('errbar');
+      el.innerHTML = msg ? '<div class="errbar">⚠ ' + msg + '</div>' : '';
+    }
+
+    // ---- data fetch -------------------------------------------------------
+    async function fetchJsonArray(url) {
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' for ' + url);
+      const rows = await res.json(); // PostgREST returns a RAW ARRAY
+      return Array.isArray(rows) ? rows : [];
+    }
+
+    async function loadData() {
+      const decUrl =
+        API_BASE + '/decisions?channel_id=eq.' + encodeURIComponent(CHANNEL_ID) +
+        '&order=created_at.asc';
+      const driftUrl =
+        API_BASE + '/drift_reports?channel_id=eq.' + encodeURIComponent(CHANNEL_ID) +
+        '&order=created_at.desc&limit=1';
+
+      const [decisions, drifts] = await Promise.all([
+        fetchJsonArray(decUrl),
+        fetchJsonArray(driftUrl),
+      ]);
+      return { decisions, drift: drifts[0] || null };
+    }
+
+    // ---- stats ------------------------------------------------------------
+    function renderStats(decisions) {
+      const total = decisions.length;
+      const conflicts = decisions.filter((d) => d.status === 'conflict').length;
+      const done = decisions.filter((d) => d.status === 'done').length;
+
+      document.getElementById('stat-total').textContent = total;
+      document.getElementById('stat-conflict').textContent = conflicts;
+      document.getElementById('stat-done').textContent = done;
+
+      const driftEl = document.getElementById('stat-drift');
+      let cls, label;
+      if (conflicts === 0) { cls = 'low'; label = 'Low'; }
+      else if (conflicts <= 2) { cls = 'med'; label = 'Medium'; }
+      else { cls = 'high'; label = 'High'; }
+      driftEl.innerHTML = '<span class="badge ' + cls + '">' + label + '</span>';
+    }
+
+    // ---- decision tree (dagre + d3) --------------------------------------
+    function renderTree(decisions) {
+      const svg = d3.select('#tree-svg');
+      svg.selectAll('*').remove();
+
+      if (!decisions.length) {
+        svg.append('text')
+          .attr('x', '50%').attr('y', '50%')
+          .attr('text-anchor', 'middle')
+          .attr('fill', '#8b949e')
+          .style('font-style', 'italic')
+          .text('No decisions yet — start chatting in Slack.');
+        return;
+      }
+
+      const g = new dagre.graphlib.Graph();
+      g.setGraph({ rankdir: 'LR', nodesep: 28, ranksep: 70, marginx: 24, marginy: 24 });
+      g.setDefaultEdgeLabel(() => ({}));
+
+      const NODE_W = 150, NODE_H = 52;
+      const byId = new Map();
+      decisions.forEach((d) => byId.set(d.id, d));
+
+      decisions.forEach((d) => {
+        g.setNode(d.id, { width: NODE_W, height: NODE_H, data: d });
+      });
+      decisions.forEach((d) => {
+        if (d.superseded_by && byId.has(d.superseded_by)) {
+          g.setEdge(d.id, d.superseded_by);
+        }
+      });
+
+      dagre.layout(g);
+
+      const root = svg.append('g');
+
+      // arrowhead
+      const defs = svg.append('defs');
+      defs.append('marker')
+        .attr('id', 'arrow')
+        .attr('viewBox', '0 0 10 10')
+        .attr('refX', 9).attr('refY', 5)
+        .attr('markerWidth', 6).attr('markerHeight', 6)
+        .attr('orient', 'auto-start-reverse')
+        .append('path')
+        .attr('d', 'M 0 0 L 10 5 L 0 10 z')
+        .attr('fill', '#6e7681');
+
+      // edges
+      const line = d3.line().x((p) => p.x).y((p) => p.y).curve(d3.curveBasis);
+      g.edges().forEach((e) => {
+        const pts = g.edge(e).points;
+        root.append('path')
+          .attr('d', line(pts))
+          .attr('fill', 'none')
+          .attr('stroke', '#6e7681')
+          .attr('stroke-width', 1.5)
+          .attr('marker-end', 'url(#arrow)');
+      });
+
+      // nodes
+      g.nodes().forEach((id) => {
+        const node = g.node(id);
+        const d = node.data;
+        const color = STATUS_COLORS[d.status] || '#60a5fa';
+        const dimmed = d.status === 'superseded';
+
+        const ng = root.append('g')
+          .attr('transform', 'translate(' + (node.x - NODE_W / 2) + ',' + (node.y - NODE_H / 2) + ')')
+          .style('opacity', dimmed ? 0.55 : 1);
+
+        ng.append('rect')
+          .attr('width', NODE_W).attr('height', NODE_H)
+          .attr('rx', 8)
+          .attr('fill', '#161b22')
+          .attr('stroke', color)
+          .attr('stroke-width', 2);
+
+        // status accent bar
+        ng.append('rect')
+          .attr('width', 5).attr('height', NODE_H)
+          .attr('rx', 2)
+          .attr('fill', color);
+
+        let marker = '';
+        if (d.status === 'done') marker = ' ✓';
+        else if (d.status === 'conflict') marker = ' ⚠';
+
+        ng.append('text')
+          .attr('x', 14).attr('y', 21)
+          .attr('fill', color)
+          .style('font-size', '12px')
+          .style('font-weight', '700')
+          .text(truncate(d.topic, 16) + marker);
+
+        ng.append('text')
+          .attr('x', 14).attr('y', 39)
+          .attr('fill', '#e6edf3')
+          .style('font-size', '12px')
+          .text(truncate(d.value, 12));
+
+        ng.append('title')
+          .text(d.topic + ': ' + d.value + ' (' + d.status + ')');
+      });
+
+      // zoom / pan
+      const zoom = d3.zoom().scaleExtent([0.3, 2.5]).on('zoom', (ev) => {
+        root.attr('transform', ev.transform);
+      });
+      svg.call(zoom);
+
+      // fit to view
+      const gw = g.graph().width || 1;
+      const gh = g.graph().height || 1;
+      const sw = svg.node().clientWidth || 800;
+      const sh = svg.node().clientHeight || 560;
+      const scale = Math.min(sw / gw, sh / gh, 1) * 0.95;
+      const tx = (sw - gw * scale) / 2;
+      const ty = (sh - gh * scale) / 2;
+      svg.call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
+    }
+
+    // ---- drift report -----------------------------------------------------
+    function renderDrift(drift) {
+      const body = document.getElementById('drift-body');
+      if (!drift || !drift.report_json) {
+        body.innerHTML = '<div class="empty">No drift report yet — run /drift in Slack.</div>';
+        return;
+      }
+      const r = drift.report_json;
+      const conflicts = Array.isArray(r.conflicts) ? r.conflicts : [];
+      const aligned = Array.isArray(r.aligned) ? r.aligned : [];
+
+      let html = '';
+
+      if (conflicts.length) {
+        html += '<div class="drift-section-title">⚠ Conflicts (' + conflicts.length + ')</div>';
+        conflicts.forEach((c) => {
+          html += '<div class="drift-card conflict">'
+            + '<div class="topic">' + esc(c.topic) + '</div>'
+            + '<div class="row"><b>Team belief:</b> ' + esc(c.team_belief) + '</div>'
+            + '<div class="row"><b>Code evidence:</b> ' + esc(c.code_evidence) + '</div>'
+            + (c.confidence != null ? '<div class="row"><b>Confidence:</b> ' + esc(c.confidence) + '</div>' : '')
+            + '</div>';
+        });
+      }
+
+      if (aligned.length) {
+        html += '<div class="drift-section-title">✓ Aligned (' + aligned.length + ')</div>';
+        aligned.forEach((a) => {
+          const topic = typeof a === 'string' ? a : a.topic;
+          html += '<div class="drift-card aligned">'
+            + '<div class="topic">' + esc(topic) + '</div>'
+            + (a && a.code_evidence ? '<div class="row"><b>Code evidence:</b> ' + esc(a.code_evidence) + '</div>' : '')
+            + '</div>';
+        });
+      }
+
+      if (!conflicts.length && !aligned.length) {
+        html += '<div class="empty">Report has no conflicts or aligned items.</div>';
+      }
+
+      if (r.summary) {
+        html += '<div class="drift-summary">' + esc(r.summary) + '</div>';
+      }
+
+      body.innerHTML = html;
+    }
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    // ---- refresh loop -----------------------------------------------------
+    async function refresh() {
+      try {
+        const { decisions, drift } = await loadData();
+        showError('');
+        renderStats(decisions);
+        renderTree(decisions);
+        renderDrift(drift);
+      } catch (err) {
+        console.error(err);
+        showError('Failed to load data: ' + err.message + ' — retrying…');
+        // keep last rendered state; do not blank the page
+        if (document.getElementById('stat-total').textContent === '—') {
+          renderStats([]);
+          renderTree([]);
+          renderDrift(null);
+        }
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 15000);
+  </script>
+</body>
+</html>
