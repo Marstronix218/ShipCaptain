@@ -5,7 +5,7 @@ import {
   markDecisionSuperseded,
   markDecisionDone,
 } from '../db/butterbase.js';
-import { ingestBelief, findContradiction } from '../memory/xtrace.js';
+import { ingestBelief } from '../memory/xtrace.js';
 
 /**
  * Everything the message handler needs to react to a single Slack message:
@@ -43,52 +43,61 @@ export async function handleMessage(ctx: MessageContext): Promise<void> {
   }
 
   if (result.type === 'decision' && result.topic && result.value) {
-    // Check for a contradicting belief BEFORE inserting the new decision.
-    const contradicting = await findContradiction(
-      ctx.channelId,
-      result.topic,
-      result.value,
+    const topic = result.topic;
+    const value = result.value;
+
+    // Prior active decisions on the SAME topic (case-insensitive), captured
+    // before inserting. These drive both the supersede edge and the alert.
+    const priorActive = (await getDecisions(ctx.channelId)).filter(
+      (d) => sameTopic(d.topic, topic) && d.status === 'active',
     );
 
-    // Capture the prior active decision(s) on this topic before inserting.
-    const priorActive = (await getDecisions(ctx.channelId)).filter(
-      (d) => d.topic === result.topic && d.status === 'active',
-    );
+    // Restatement of an already-active value → don't create a duplicate node.
+    if (priorActive.some((d) => sameValue(d.value, value))) {
+      return;
+    }
 
     const newDecision = await insertDecision({
       channel_id: ctx.channelId,
-      topic: result.topic,
-      value: result.value,
+      topic,
+      value,
       status: 'active',
       confidence: result.confidence,
       source_user: ctx.userId,
       source_ts: ctx.ts,
     });
 
-    await ingestBelief(ctx.channelId, result.topic, result.value);
+    await ingestBelief(ctx.channelId, topic, value);
 
-    if (contradicting) {
+    // Any prior active decision on this topic is superseded by the new one,
+    // which links the old node to the new in the decision tree.
+    if (priorActive.length > 0) {
       for (const prior of priorActive) {
         await markDecisionSuperseded(prior.id, newDecision.id);
       }
+      const previous = priorActive.map((d) => d.value).join(', ');
       await ctx.replyInThread(
-        `⚠️ This contradicts an earlier decision — *${result.topic}* was previously set to *${extractBeliefValue(
-          contradicting.content,
-        )}*. Updated.`,
+        `⚠️ This contradicts an earlier decision — *${topic}* was previously *${previous}*. Updated to *${value}*.`,
         ctx.ts,
       );
     } else {
-      await ctx.reply(`Got it — logged: *${result.topic}* = ${result.value}`);
+      await ctx.reply(`Got it — logged: *${topic}* = ${value}`);
     }
   }
 }
 
-/**
- * Pull the recorded value out of a belief content string such as
- * "Project decision — Topic: Backend. Value: Butterbase." Falls back to the
- * whole content when the expected shape isn't present.
- */
-function extractBeliefValue(content: string): string {
-  const match = content.match(/value:\s*([^.]+)/i);
-  return match ? match[1].trim() : content;
+/** Compare two topics for equivalence (trimmed, case-insensitive). */
+function sameTopic(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/** Compare two decision values, ignoring case and leading filler words. */
+function sameValue(a: string, b: string): boolean {
+  return normalizeValue(a) === normalizeValue(b);
+}
+
+/** Normalize a value for comparison: lowercase, trimmed, common verbs stripped. */
+function normalizeValue(v: string): string {
+  if (typeof v !== 'string') return '';
+  return v.trim().toLowerCase().replace(/^(use|using|the)\s+/g, '');
 }

@@ -29,9 +29,12 @@ const NONE_RESULT: ExtractionResult = { type: 'none', topic: null, value: null, 
 const SYSTEM_PROMPT =
   'You are a project decision extractor. Classify the Slack message below and respond with ONLY a single minified JSON object — no markdown, no code fences, no commentary. ' +
   'Schema: {"type":"decision"|"completion"|"none","topic":string|null,"value":string|null,"confidence":number}. ' +
-  'A "decision" is when someone commits to a specific technology, framework, or approach (e.g. "We are using Butterbase", "Switching to Clerk for auth"). ' +
-  'A "completion" is when someone marks a task done (e.g. "auth is done", "shipped the API layer", "merged the PR"). ' +
-  'Everything else is "none". confidence is 0.0-1.0. For "none", set topic and value to null.';
+  'A "decision" is a commitment to a specific technology, framework, service, or approach (e.g. "We are using Butterbase", "Switching to Clerk for auth"). ' +
+  'A "completion" marks a task done (e.g. "auth is done", "shipped the API layer", "merged the PR"). Everything else is "none". ' +
+  'TOPIC RULES: choose exactly ONE short canonical category in Title Case — strongly prefer one of: Backend, Database, Frontend, Auth, API, Hosting, Deployment, Styling, Testing, CI/CD, Language, Framework, ORM, Messaging, Payments, Analytics, Caching, Search. ' +
+  'If one tool spans several categories (e.g. a backend that is also the database), pick the single most central category (usually "Backend"). Never combine categories with "and"; never put the value inside the topic. ' +
+  'VALUE RULES: the product/technology name ONLY, in its canonical form (e.g. "Supabase", "GraphQL", "Clerk") — no verbs, articles, or extra words ("use", "the", "for our backend"). ' +
+  'confidence is 0.0-1.0. For "none", set topic and value to null.';
 
 let _client: RocketRideClient | null = null;
 let _token: string | null = null;

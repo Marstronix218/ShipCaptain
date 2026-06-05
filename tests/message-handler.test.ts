@@ -94,12 +94,8 @@ describe('handleMessage', () => {
       value: 'PlanetScale',
       confidence: 0.95,
     });
-    mockFindContradiction.mockResolvedValue({
-      id: 'b1',
-      content: 'Project decision — Topic: Backend. Value: Butterbase.',
-    } as any);
     mockGetDecisions.mockResolvedValue([
-      { id: 'd1', topic: 'Backend', status: 'active' } as any,
+      { id: 'd1', topic: 'Backend', value: 'Butterbase', status: 'active' } as any,
     ]);
     mockInsert.mockResolvedValue({ id: 'd2' } as any);
 
@@ -113,6 +109,45 @@ describe('handleMessage', () => {
     expect(thread!.text).toContain('Butterbase');
     expect(thread!.threadTs).toBe('1718000000.000100');
     expect(replies.some((r) => r.kind === 'reply')).toBe(false);
+  });
+
+  it('supersedes a same-topic decision regardless of topic casing', async () => {
+    mockExtract.mockResolvedValue({
+      type: 'decision',
+      topic: 'Backend',
+      value: 'Supabase',
+      confidence: 0.92,
+    });
+    // Prior decision stored with different casing — must still match.
+    mockGetDecisions.mockResolvedValue([
+      { id: 'd1', topic: 'backend', value: 'Butterbase', status: 'active' } as any,
+    ]);
+    mockInsert.mockResolvedValue({ id: 'd2' } as any);
+
+    await handleMessage(makeCtx('use supabase as the backend'));
+
+    expect(mockSuperseded).toHaveBeenCalledWith('d1', 'd2');
+    const thread = replies.find((r) => r.kind === 'thread');
+    expect(thread!.text).toContain('Butterbase');
+    expect(thread!.text).toContain('Supabase');
+  });
+
+  it('does not duplicate a node when the same value is restated', async () => {
+    mockExtract.mockResolvedValue({
+      type: 'decision',
+      topic: 'Backend',
+      value: 'Supabase',
+      confidence: 0.9,
+    });
+    mockGetDecisions.mockResolvedValue([
+      { id: 'd1', topic: 'Backend', value: 'Supabase', status: 'active' } as any,
+    ]);
+
+    await handleMessage(makeCtx('still going with supabase'));
+
+    expect(mockInsert).not.toHaveBeenCalled();
+    expect(mockSuperseded).not.toHaveBeenCalled();
+    expect(replies.length).toBe(0);
   });
 
   it('marks a topic done on a completion', async () => {
