@@ -18,6 +18,22 @@ export interface DriftContext {
 /** Safe empty report returned when the LLM produces no parseable drift summary. */
 const EMPTY_REPORT: DriftReportJson = { conflicts: [], aligned: [], summary: 'Analysis complete.' };
 
+/**
+ * System instructions carried in the message payload.
+ *
+ * The engine's `prompt` node does not reliably apply system instructions in this
+ * build, so we prepend them to the payload itself (verified reliable against the
+ * live local engine). The pipeline still fans out to three parallel LLM agents;
+ * we consume the `drift_summary` lane.
+ */
+const DRIFT_SYSTEM_PROMPT =
+  'You are a drift analyst. You are given JSON containing the team\'s current beliefs about the tech stack and, optionally, a snapshot of the actual GitHub repository (README, package.json, recent commits). ' +
+  'Compare what the team believes against what the code actually shows. Identify conflicts (a belief that contradicts the code) and aligned areas (a belief the code confirms). ' +
+  'If no repository snapshot is provided, look for internal contradictions among the beliefs themselves. ' +
+  'Respond with ONLY a single minified JSON object — no markdown, no code fences, no commentary. ' +
+  'Schema: {"conflicts":[{"topic":string,"team_belief":string,"code_evidence":string,"confidence":number}],"aligned":[{"topic":string,"team_belief":string,"code_evidence":string,"confidence":number}],"summary":string}. ' +
+  'confidence is 0.0-1.0.';
+
 let _client: RocketRideClient | null = null;
 let _token: string | null = null;
 
@@ -61,24 +77,22 @@ export async function runDriftDetection(ctx: DriftContext): Promise<DriftReportJ
     throw new Error('Drift pipeline not initialized — call initDriftPipeline() first.');
   }
 
-  const payload = JSON.stringify({ github: ctx.github ?? null, beliefs: ctx.beliefs });
+  const context = JSON.stringify({ github: ctx.github ?? null, beliefs: ctx.beliefs });
+  const payload = `${DRIFT_SYSTEM_PROMPT}\n\nContext:\n${context}`;
 
-  const result = await _client.send(_token, payload, { name: 'context.json' }, 'application/json');
+  const result = await _client.send(_token, payload, { name: 'context.txt' }, 'text/plain');
 
-  // Read all three lanes so the fan-out is fully consumed. The repo_analysis and
-  // belief_analysis lanes are intermediate signals; only drift_summary is returned.
-  const repoRaw = result?.repo_analysis?.[0] ?? '{}';
-  const beliefRaw = result?.belief_analysis?.[0] ?? '{}';
-  const summaryRaw = result?.drift_summary?.[0] ?? '{}';
-  void repoRaw;
-  void beliefRaw;
+  // The pipeline fans out to three parallel LLM agents; we consume the drift_summary lane.
+  const summaryRaw = extractJsonObject(result?.drift_summary?.[0] ?? '');
+  if (!summaryRaw) {
+    return { ...EMPTY_REPORT };
+  }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(summaryRaw);
   } catch {
-    const summary = typeof summaryRaw === 'string' && summaryRaw.trim() ? summaryRaw : 'Analysis complete.';
-    return { conflicts: [], aligned: [], summary };
+    return { ...EMPTY_REPORT };
   }
 
   return coerce(parsed);
@@ -94,6 +108,19 @@ export async function shutdownDriftPipeline(): Promise<void> {
   }
   _client = null;
   _token = null;
+}
+
+/**
+ * Extract a JSON object from an LLM answer that may be wrapped in markdown code
+ * fences or surrounded by prose. Returns the substring from the first `{` to the
+ * last `}`, or '' when none is found.
+ */
+function extractJsonObject(answer: string): string {
+  if (typeof answer !== 'string') return '';
+  const start = answer.indexOf('{');
+  const end = answer.lastIndexOf('}');
+  if (start === -1 || end === -1 || end < start) return '';
+  return answer.slice(start, end + 1);
 }
 
 /** Defensively coerce arbitrary parsed JSON into a well-formed DriftReportJson. */

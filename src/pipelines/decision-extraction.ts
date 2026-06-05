@@ -19,6 +19,20 @@ export interface ExtractionResult {
 const ALLOWED_TYPES = ['decision', 'completion', 'none'] as const;
 const NONE_RESULT: ExtractionResult = { type: 'none', topic: null, value: null, confidence: 0 };
 
+/**
+ * System instructions carried in the message payload.
+ *
+ * The engine's `prompt` node does not reliably apply system instructions in this
+ * build, so we prepend them to the message text itself (verified reliable against
+ * the live local engine).
+ */
+const SYSTEM_PROMPT =
+  'You are a project decision extractor. Classify the Slack message below and respond with ONLY a single minified JSON object — no markdown, no code fences, no commentary. ' +
+  'Schema: {"type":"decision"|"completion"|"none","topic":string|null,"value":string|null,"confidence":number}. ' +
+  'A "decision" is when someone commits to a specific technology, framework, or approach (e.g. "We are using Butterbase", "Switching to Clerk for auth"). ' +
+  'A "completion" is when someone marks a task done (e.g. "auth is done", "shipped the API layer", "merged the PR"). ' +
+  'Everything else is "none". confidence is 0.0-1.0. For "none", set topic and value to null.';
+
 let _client: RocketRideClient | null = null;
 let _token: string | null = null;
 
@@ -59,8 +73,12 @@ export async function extractDecision(message: string): Promise<ExtractionResult
     throw new Error('Decision pipeline not initialized — call initDecisionPipeline() first.');
   }
 
-  const result = await _client.send(_token, message, { name: 'message.txt' }, 'text/plain');
-  const raw = result?.answers?.[0] ?? '{}';
+  const payload = `${SYSTEM_PROMPT}\n\nMessage: ${message}`;
+  const result = await _client.send(_token, payload, { name: 'message.txt' }, 'text/plain');
+  const raw = extractJsonObject(result?.answers?.[0] ?? '');
+  if (!raw) {
+    return { ...NONE_RESULT };
+  }
 
   let parsed: unknown;
   try {
@@ -82,6 +100,19 @@ export async function shutdownDecisionPipeline(): Promise<void> {
   }
   _client = null;
   _token = null;
+}
+
+/**
+ * Extract a JSON object from an LLM answer that may be wrapped in markdown code
+ * fences or surrounded by prose. Returns the substring from the first `{` to the
+ * last `}`, or '' when none is found.
+ */
+function extractJsonObject(answer: string): string {
+  if (typeof answer !== 'string') return '';
+  const start = answer.indexOf('{');
+  const end = answer.lastIndexOf('}');
+  if (start === -1 || end === -1 || end < start) return '';
+  return answer.slice(start, end + 1);
 }
 
 /** Defensively coerce arbitrary parsed JSON into a well-formed ExtractionResult. */
