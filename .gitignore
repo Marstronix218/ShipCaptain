@@ -1,0 +1,7 @@
+.rocketride/
+node_modules/
+dist/
+.env
+*.pipe.bak
+.superpowers/
+frontend.zip
