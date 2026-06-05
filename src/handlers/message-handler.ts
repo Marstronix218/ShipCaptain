@@ -30,6 +30,9 @@ const CONFIDENCE_THRESHOLD = 0.7;
  */
 export async function handleMessage(ctx: MessageContext): Promise<void> {
   const result = await extractDecision(ctx.text);
+  console.log(
+    `[msg] "${ctx.text}" → type=${result.type} topic=${result.topic ?? '-'} value=${result.value ?? '-'} conf=${result.confidence}`,
+  );
 
   // Noise filter: ignore low-confidence classifications and non-events.
   if (result.confidence < CONFIDENCE_THRESHOLD || result.type === 'none') {
@@ -52,8 +55,9 @@ export async function handleMessage(ctx: MessageContext): Promise<void> {
       (d) => sameTopic(d.topic, topic) && d.status === 'active',
     );
 
-    // Restatement of an already-active value → don't create a duplicate node.
+    // Restatement of an already-active value → acknowledge, don't duplicate.
     if (priorActive.some((d) => sameValue(d.value, value))) {
+      await ctx.reply(`✓ Already tracking *${topic}* = ${value} — no change.`);
       return;
     }
 

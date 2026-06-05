@@ -147,7 +147,9 @@ describe('handleMessage', () => {
 
     expect(mockInsert).not.toHaveBeenCalled();
     expect(mockSuperseded).not.toHaveBeenCalled();
-    expect(replies.length).toBe(0);
+    const reply = replies.find((r) => r.kind === 'reply');
+    expect(reply).toBeDefined();
+    expect(reply!.text.toLowerCase()).toContain('already tracking');
   });
 
   it('marks a topic done on a completion', async () => {
