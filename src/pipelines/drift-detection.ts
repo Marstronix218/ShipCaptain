@@ -27,12 +27,13 @@ let _token: string | null = null;
  * already-running pipeline instance via `useExisting`.
  */
 export async function initDriftPipeline(): Promise<void> {
+  // Empty key → undefined so local-engine mode (no cloud API key) connects cleanly.
   _client = new RocketRideClient({
-    auth: process.env.ROCKETRIDE_APIKEY,
+    auth: process.env.ROCKETRIDE_APIKEY || undefined,
     uri: process.env.ROCKETRIDE_URI,
   });
 
-  await _client.connect(process.env.ROCKETRIDE_APIKEY);
+  await _client.connect(process.env.ROCKETRIDE_APIKEY || undefined);
 
   const result = await _client.use({
     filepath: join(process.cwd(), 'pipelines', 'drift-detection.pipe'),
