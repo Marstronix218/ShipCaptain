@@ -76,7 +76,43 @@ tests/                      # live-integration + unit tests (vitest)
 npm install
 ```
 
-### 2. Configure
+### 2. Set up the Slack app
+
+ShipCaptain talks to Slack over **Socket Mode** (no public request URL — it dials out, so it works behind a laptop firewall). Create the app once and copy three secrets into `.env`.
+
+1. **Create the app** — [api.slack.com/apps](https://api.slack.com/apps) → *Create New App* → *From scratch*. Pick a name and your workspace.
+2. **Enable Socket Mode** — *Settings → Socket Mode* → toggle **on**. This generates an **App-Level Token** (`xapp-…`) with the `connections:write` scope.
+   → put it in **`SLACK_APP_TOKEN`**.
+3. **Bot Token Scopes** — *Features → OAuth & Permissions → Scopes → Bot Token Scopes*, add:
+
+   | Scope | Why |
+   |---|---|
+   | `chat:write` | post replies, contradiction alerts, and drift reports (`chat.postMessage`) |
+   | `commands` | receive the three slash commands |
+   | `channels:history` | read messages in public channels (passive decision capture) |
+   | `groups:history` *(optional)* | same, for private channels the bot is in |
+
+4. **Event Subscriptions** — *Features → Event Subscriptions* → toggle **on**, then under *Subscribe to bot events* add **`message.channels`** (and `message.groups` if you added `groups:history`). No request URL is needed in Socket Mode.
+5. **Slash commands** — *Features → Slash Commands → Create New Command*, add all three. In Socket Mode the *Request URL* field can be any placeholder (e.g. `https://example.com`); it is ignored.
+
+   | Command | Suggested hint |
+   |---|---|
+   | `/connect-repo` | `<github-url>` |
+   | `/drift` | (none) |
+   | `/seed-demo` | (none) |
+
+6. **Install to workspace** — *OAuth & Permissions → Install to Workspace*. Copy the **Bot User OAuth Token** (`xoxb-…`) → **`SLACK_BOT_TOKEN`**. Then invite the bot to the channel(s) you want it to watch (`/invite @ShipCaptain`).
+7. **Signing secret** — *Settings → Basic Information → App Credentials → Signing Secret* → **`SLACK_SIGNING_SECRET`**.
+
+So the three Slack env vars map to three different pages:
+
+| Env var | Token | Where to find it |
+|---|---|---|
+| `SLACK_BOT_TOKEN` | `xoxb-…` | OAuth & Permissions (after install) |
+| `SLACK_APP_TOKEN` | `xapp-…` | Socket Mode (app-level token) |
+| `SLACK_SIGNING_SECRET` | — | Basic Information → App Credentials |
+
+### 3. Configure
 Copy `env.example` → `.env` and fill in the values:
 ```bash
 cp env.example .env
@@ -84,23 +120,25 @@ cp env.example .env
 
 | Variable | Notes |
 |---|---|
-| `ROCKETRIDE_URI` | `http://localhost:5565` (local engine) |
+| `ROCKETRIDE_URI` | `http://localhost:5565` (local engine) — **see the RocketRide note below** |
 | `ROCKETRIDE_APIKEY` | any non-empty string in local mode (e.g. `local-dev`) — not validated locally |
 | `ROCKETRIDE_OPENAI_KEY` | your OpenAI key (used by the pipeline LLM nodes) |
-| `SLACK_BOT_TOKEN` / `SLACK_SIGNING_SECRET` / `SLACK_APP_TOKEN` | Slack app, Socket Mode |
+| `SLACK_BOT_TOKEN` / `SLACK_SIGNING_SECRET` / `SLACK_APP_TOKEN` | from step 2 above |
 | `SPECTRUM_PROJECT_ID` / `SPECTRUM_PROJECT_SECRET` | Photon/Spectrum project |
 | `XTRACE_API_KEY` / `XTRACE_ORG_ID` | XTrace |
 | `BUTTERBASE_APP_ID` / `BUTTERBASE_API_URL` | Butterbase app (bare host — the SDK appends `/v1/<appId>`) |
 | `GITHUB_TOKEN` | optional, for private-repo drift scans |
 
-### 3. Start the RocketRide engine
-Open the **RocketRide** sidebar in VS Code and connect (or open a `.pipe` and run it). This starts the local engine container. Then ensure its data dir exists:
+> ⚠️ **RocketRide: local engine, not cloud.** `env.example` ships with cloud-looking defaults — `ROCKETRIDE_URI=https://api.rocketride.ai`, a placeholder `ROCKETRIDE_APIKEY`, and a comment saying the VS Code extension auto-populates them. **For this project, ignore that.** ShipCaptain runs against the **local** engine: set `ROCKETRIDE_URI=http://localhost:5565` and `ROCKETRIDE_APIKEY=local-dev` (any non-empty string works — the local engine requires an `Authorization` header but does not validate its value; an *empty* key makes the SDK send no auth and fail). There is **no cloud RocketRide API key** in this setup. The extension only manages the engine *container* (next step) — it does not fill in these env vars for you.
+
+### 4. Start the RocketRide engine
+Open the **RocketRide** sidebar in VS Code and connect (or open a `.pipe` and run it). This starts the local engine container (`rocketride-engine` on `127.0.0.1:5565`). It is managed by the extension and **cannot be started from the CLI**, so VS Code must be open with the engine running for the bot or the tests to work. Then ensure its data dir exists:
 ```bash
 bash scripts/ensure-engine-data.sh
 ```
-> The engine image ships without a writable `/opt/data`; this script creates it. Re-run after any engine restart.
+> The engine image ships without a writable `/opt/data`; this script creates it. Re-run after any engine restart. (A Docker "unhealthy" label is harmless — the healthcheck hits `/ping` unauthenticated and gets a 401.)
 
-### 4. Run
+### 5. Run
 ```bash
 npm run check   # verify service connectivity
 npm run dev     # start the bot — "ShipCaptain is live in Slack ⚓"

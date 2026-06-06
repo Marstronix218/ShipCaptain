@@ -91,8 +91,8 @@
       "provider": "llm_openai",
       "name": "OpenAI",
       "config": {
-        "profile": "openai-4o",
-        "openai-4o": {
+        "profile": "openai-5-4",
+        "openai-5-4": {
           "apikey": "${ROCKETRIDE_OPENAI_KEY}"
         },
         "parameters": {}
@@ -164,8 +164,8 @@
       "provider": "llm_openai",
       "name": "OpenAI",
       "config": {
-        "profile": "openai-4o",
-        "openai-4o": {
+        "profile": "openai-5-4",
+        "openai-5-4": {
           "apikey": "${ROCKETRIDE_OPENAI_KEY}"
         },
         "parameters": {}
@@ -237,8 +237,8 @@
       "provider": "llm_openai",
       "name": "OpenAI",
       "config": {
-        "profile": "openai-4o",
-        "openai-4o": {
+        "profile": "openai-5-4",
+        "openai-5-4": {
           "apikey": "${ROCKETRIDE_OPENAI_KEY}"
         },
         "parameters": {}
@@ -281,7 +281,7 @@
       ]
     }
   ],
-  "project_id": "f016197d-1e12-4c87-b92e-e6431bda1d71",
+  "project_id": "365178fc-727c-4967-8991-ab812856b098",
   "version": 1,
   "isLocked": false,
   "snapToGrid": true,
